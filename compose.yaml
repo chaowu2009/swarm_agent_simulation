@@ -1,0 +1,46 @@
+# One container per robot, plus one for the field and the web page.
+# The language model runs outside: at OpenAI, or in Ollama on your computer. Choose it in .env.
+x-env: &env
+  LLM_API: ${LLM_API:-openai}
+  LLM_MODEL: ${LLM_MODEL:-}
+  LLM_URL: ${LLM_URL:-}
+  OLLAMA_URL: http://host.docker.internal:11434
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_THINK: ${LLM_THINK:-}
+  TEAM_SECRET: ${TEAM_SECRET:-demo}
+  LOG: ${LOG:-1}
+  LOG_PINGS: ${LOG_PINGS:-5}
+  LOG_THOUGHTS: ${LOG_THOUGHTS:-1}
+
+x-robot: &robot
+  build: .
+  image: swarm-sim
+  command: python -m ilab_agents.service
+  restart: "no"
+  environment: *env
+  extra_hosts: ["host.docker.internal:host-gateway"]
+
+services:
+  ugv-a:
+    <<: *robot
+    environment:
+      <<: *env
+      WARM_UP: "1"                                    # loads the model as soon as the simulator starts
+  ugv-b: *robot
+  ugv-c: *robot
+  trials:                                             # only runs when asked: docker compose run --rm trials
+    <<: *robot
+    profiles: [trials]
+    command: python -m ugv_sim.trials
+    volumes: ["./results:/app/results"]
+  world:
+    build: .
+    image: swarm-sim
+    command: python -m ugv_sim.server
+    ports: ["127.0.0.1:${WEB_PORT:-8080}:8080"]      # reachable from this computer only
+    depends_on: [ugv-a, ugv-b, ugv-c]
+    environment:
+      AGENT_URLS: ugv_a=http://ugv-a:9000,ugv_b=http://ugv-b:9000,ugv_c=http://ugv-c:9000
+      SCENARIO: ${SCENARIO:-survey}
+      TEAM_SECRET: ${TEAM_SECRET:-demo}
+      LOG: ${LOG:-1}
