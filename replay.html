@@ -2,16 +2,17 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Swarm simulator replay</title>
+<title>Swarm field simulator</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#f4f4f1,#131312);--card:light-dark(#fff,#1c1c1a);--ink:light-dark(#191919,#efefef);--dim:light-dark(#5f5f5b,#a3a39d);--line:light-dark(#dcdcd6,#383834);
 --a:light-dark(#257de0,#338ced);--b:light-dark(#f47230,#e76624);--c:light-dark(#00a383,#00a888);--good:light-dark(#006c10,#53c556);--bad:light-dark(#c42b2c,#f07a7b);--warn:light-dark(#8a5a00,#fbb315);
---ground:light-dark(#e6e2d6,#2a2925);--cov:light-dark(#b9cfa8,#44573a);--gap:light-dark(#e79a8f,#7d3a33);--road:light-dark(#cfcbc0,#3a3833);--solid:light-dark(#6d6a62,#8d897f)}
+--ground:light-dark(#e6e2d6,#2a2925);--cov:light-dark(#b9cfa8,#44573a);--gap:light-dark(#e79a8f,#7d3a33);--road:light-dark(#cfcbc0,#3a3833);--solid:light-dark(#6d6a62,#8d897f);--mtn:light-dark(#8a5a3c,#a06a47);--mtnink:light-dark(#fff,#191919)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Hanken Grotesk",system-ui,"Segoe UI",sans-serif;overflow-x:clip}
 header,main{max-width:1500px;margin:auto;padding:12px 18px}
+#scenario{width:240px}
 header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
 h1{font-size:22px;line-height:1.1;margin:0 auto 0 0}
 h2{font-size:15px;margin:0 0 8px}
@@ -51,6 +52,7 @@ input[type=range]{width:min(340px,50vw)}
 <header>
   <h1>Swarm field simulator</h1>
   <select id="scenario" aria-label="Scenario"></select>
+  <select id="terrain" aria-label="Map"></select>
   <button id="start" class="go">Start</button>
   <button id="end" disabled>End run</button>
   <button id="pause">Pause</button>
@@ -64,7 +66,7 @@ input[type=range]{width:min(340px,50vw)}
     <canvas id="map" role="img" aria-label="Top-down map of the field and robots"></canvas>
     <div id="key">
       <span><i style="background:var(--cov)"></i>Covered, with a fresh image</span><span><i style="background:var(--gap)"></i>Reported covered, but no fresh image</span>
-      <span><i style="background:var(--ground)"></i>Not covered</span><span>◆ debris found, ◇ not found yet</span><span>Dashed line: planned path</span>
+      <span><i style="background:var(--ground)"></i>Not covered</span><span>◆ debris found, ◇ not found yet</span><span>Dashed line: planned path</span><span id="mkey" hidden><i style="background:var(--mtn)"></i>Mountains: robots cannot climb them, radio passes</span>
     </div>
   </div>
   <div id="asks"></div>
@@ -76,6 +78,7 @@ input[type=range]{width:min(340px,50vw)}
       <div id="feed" tabindex="0"></div>
     </section>
     <div class="side">
+      <section class="card" id="teamCard" hidden><h2>What the team knows (global context)</h2><div id="team"></div></section>
       <section class="card"><h2>Robots</h2><div id="bots"></div></section>
       <section class="card"><h2>Scores</h2><div class="nums" id="nums"></div></section>
       <section class="card" id="checkCard"><h2>Decisions against the fixed answers</h2><div id="checks"></div></section>
@@ -92,18 +95,21 @@ const nice=s=>String(s).replace(/\bugv_([a-c])\b/g,(m,x)=>'UGV-'+x.toUpperCase()
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const W=91.44,H=30.48,X0=-10,X1=94,Y0=-2.5,Y1=33,NX=90,NY=30,C=W/NX,SW=W/6;
 const BRIDGE=[50,10,57,19],BUILD=[70,20,74.5,25],PILLARS=[[50,14,50.6,15],[56.4,14,57,15]],FENCE=[-9,-1.5,93.4,32],BAY=[-5,15];
-let S=null,ws=null,events=[],trails={},css={};
-const readCss=()=>{const g=getComputedStyle(document.documentElement),p=document.createElement('i');document.body.append(p);for(const n of['ink','dim','line','card','a','b','c','ground','cov','gap','road','solid','bad']){p.style.color=`var(--${n})`;css[n]=getComputedStyle(p).color}p.remove()};
+let S=null,ws=null,maps={},preview=false,events=[],trails={},css={};
+const readCss=()=>{const g=getComputedStyle(document.documentElement),p=document.createElement('i');document.body.append(p);for(const n of['ink','dim','line','card','a','b','c','ground','cov','gap','road','solid','mtn','mtnink','bad']){p.style.color=`var(--${n})`;css[n]=getComputedStyle(p).color}p.remove()};
 readCss();matchMedia('(prefers-color-scheme:dark)').addEventListener('change',()=>{readCss();draw()});new MutationObserver(()=>{readCss();draw()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 const bits=h=>{const o=new Uint8Array(NX*NY);for(let i=0;i<o.length;i++)o[i]=parseInt(h[i>>2],16)>>(3-(i&3))&1;return o};
 const cv=$('map'),g=cv.getContext('2d');
+// The chosen map is shown as soon as it is picked, before Start. During a run it is the map of the run.
+const terrain=()=>(preview&&maps[$('terrain').value]||S&&S.map||{}).mountains||[];
 function draw(){
+  const live=preview?null:S;
   const w=cv.clientWidth,L=44,k=(w-L)/(X1-X0),mh=k*(Y1-Y0),h=mh+38,d=devicePixelRatio||1;
   if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);cv.style.height=h+'px'}
   g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);
   const x=v=>L+(v-X0)*k,y=v=>(Y1-v)*k,box=(r,f)=>{g.fillStyle=f;g.fillRect(x(r[0]),y(r[3]),(r[2]-r[0])*k,(r[3]-r[1])*k)},fs=Math.max(10,Math.min(15,k*1.15));
   box([0,0,W,H],css.ground);
-  if(S){const a=bits(S.covered),b=bits(S.support);for(let i=0;i<a.length;i++)if(a[i]){g.fillStyle=b[i]?css.cov:css.gap;const cx=i%NX*C,cy=(i/NX|0)*C;g.fillRect(x(cx),y(cy+C),C*k+.6,C*k+.6)}}
+  if(live){const a=bits(S.covered),b=bits(S.support);for(let i=0;i<a.length;i++)if(a[i]){g.fillStyle=b[i]?css.cov:css.gap;const cx=i%NX*C,cy=(i/NX|0)*C;g.fillRect(x(cx),y(cy+C),C*k+.6,C*k+.6)}}
   g.globalAlpha=.55;box([0,3,W,7],css.road);g.globalAlpha=1;
   g.strokeStyle=css.dim;g.setLineDash([2,4]);g.lineWidth=1;g.strokeRect(x(FENCE[0]),y(FENCE[3]),(FENCE[2]-FENCE[0])*k,(FENCE[3]-FENCE[1])*k);g.setLineDash([]);
   // Axes in metres, with a faint grid every 10 m
@@ -118,8 +124,12 @@ function draw(){
   g.fillStyle=css.dim;g.font=`${fs*.9}px system-ui,sans-serif`;g.fillText('road',x(W-3),y(4.4));
   g.globalAlpha=.4;box(BRIDGE,css.solid);g.globalAlpha=1;PILLARS.forEach(p=>box(p,css.solid));box(BUILD,css.solid);
   g.fillStyle=css.ink;g.fillText('bridge',x(53.5),y(19.4));g.fillText('building',x(72.2),y(25.4));
-  g.strokeStyle=css.ink;g.lineWidth=1.5;g.strokeRect(x(-7.5),y(24),5*k,18*k);g.fillText('bay',x(-5),y(24.5));
-  if(!S)return;
+  const M=terrain();$('mkey').hidden=!M.length;
+  if(M.length){M.forEach(r=>box(r,css.mtn));
+    g.strokeStyle=css.mtnink;g.globalAlpha=.5;g.lineWidth=1.2;for(const r of M)for(let py=r[1]+.6;py<r[3]-1;py+=2)for(let px=r[0]+.3;px<r[2]-1.5;px+=2.1){g.beginPath();g.moveTo(x(px),y(py));g.lineTo(x(px+.9),y(py+1.2));g.lineTo(x(px+1.8),y(py));g.stroke()}
+    g.globalAlpha=1;const r=M[1],t='mountains',tw=g.measureText(t).width;g.fillStyle=css.mtn;g.fillRect(x((r[0]+r[2])/2)-tw/2-4,y(r[3])+1,tw+8,(r[3]-r[1])*k-2);g.fillStyle=css.mtnink;g.fillText(t,x((r[0]+r[2])/2),y((r[1]+r[3])/2)+fs*.3)}
+  g.fillStyle=g.strokeStyle=css.ink;g.lineWidth=1.5;g.strokeRect(x(-7.5),y(24),5*k,18*k);g.fillText('bay',x(-5),y(24.5));
+  if(!live)return;
   g.font=`${fs}px system-ui,sans-serif`;
   for(const o of S.debris){g.fillStyle=g.strokeStyle=css.ink;const s=Math.max(4,k*.55);g.beginPath();g.moveTo(x(o.x),y(o.y)-s);g.lineTo(x(o.x)+s,y(o.y));g.lineTo(x(o.x),y(o.y)+s);g.lineTo(x(o.x)-s,y(o.y));g.closePath();o.found?g.fill():(g.lineWidth=1.2,g.stroke())}
   for(const r of S.robots){const c=css[K[r.id].slice(2)];
@@ -148,10 +158,17 @@ function show(s){S=s;
   for(const r of s.robots){const T=trails[r.id]??=[],p=T.at(-1);if(!p||Math.hypot(p[0]-r.x,p[1]-r.y)>.5)T.push([r.x,r.y]);if(T.length>120)T.shift()}
   draw();
   const n=$('note'),th=s.thinking&&!R;const msg=s.error||(s.llm_error?'Waiting for the language model. '+s.llm_error:s.finished||(s.loading?`Loading ${s.loading}. Start is available when it is ready.`:!R&&!s.running?(s.t?'Run ended. Press Start for a new one.':'Pick a scenario and press Start.'):th?`${name(s.thinking)} is thinking. The clock waits.`:s.robots.some(r=>r.estop)?'Emergency stop is on.':s.paused?'Paused.':''));
-  n.hidden=false;n.className=s.error||s.llm_error?'err':'';n.textContent=`${Math.round(s.t)} s · ${s.title}${s.model?' · '+s.model:''}${msg?' · '+msg:''}`;
+  n.hidden=false;n.className=s.error||s.llm_error?'err':'';n.textContent=`${Math.round(s.t)} s · ${s.title}${s.map?' · Map: '+(preview?maps[$('terrain').value]:s.map).title:''}${s.model?' · '+s.model:''}${msg?' · '+msg:''}`;
   put('bots',s.robots.map(r=>[r.doing,r.battery,r.camera,r.stuck,r.powered,r.radio_off]),()=>s.robots.map(r=>{const d=el('div','bot');d.style.setProperty('--k',`var(${K[r.id]})`);const bad=[!r.powered&&'no power',r.stuck&&'stuck',r.camera&&r.camera!=='OK'&&'camera '+r.camera.toLowerCase(),r.radio_off&&'no radio link'].filter(Boolean).join(', ');
     const t=el('div','',r.powered?nice(r.doing||'idle'):'not responding');if(bad)t.append(' ',el('span','no',bad));t.append(el('span','dim',` · battery ${r.battery}%`));d.append(el('b','',name(r.id)),t);return d}));
-  const m=s.metrics;put('nums',m,()=>[[m.covered_pct+'%','of the area covered'],[m.repeated_pct+'%','surveyed twice'],[m.false_credit_m2+' m²','wrongly reported covered'],[m.peak_false_credit_m2+' m²','highest it got'],[m.llm_calls,'LLM calls'],[m.s_per_call==null?'–':m.s_per_call+' s','per LLM call'],[m.refused,'refused decisions'],[m.contacts,'collisions']].map(([a,b])=>{const d=el('div');d.append(el('b','',a),el('span','',b));return d}));
+  const G=s.team;$('teamCard').hidden=!G||!s.t;
+  if(G)put('team',G,()=>{const row=(a,c,b,x)=>{const d=el('div','row');d.append(el('span','',a),el('span',c,b));if(x)d.append(el('small','',nice(x)));return d};
+    return[...G.orders.map((o,i)=>row(`“${o.text}”`,'dim',i===G.orders.length-1&&i?'newest order':'order',`Sent at ${Math.round(o.t)} s to ${o.to==='team'?'everyone':name(o.to)}`)),
+      ...(G.stop?[row('The survey order ends early on','dim','condition',`“${G.stop}”`+(G.orders.length>1?', unless a newer order changed it':''))]:[]),
+      row('Obstacles found','dim',`${G.finds.length} in total`,G.finds.map(f=>`${f.kind} at (${Math.round(f.x)}, ${Math.round(f.y)}) by ${name(f.by)}`).join('; ')),
+      ...(G.sections.length?[row('Sections covered','dim',`${G.sections.filter(q=>q.pct>=98).length} of ${G.sections.length}`,G.sections.map(q=>`${q.n}: ${q.pct}%${q.by.length?' ('+q.by.map(name).join(', ')+')':''}`).join(' · '))]:[]),
+      ...G.copies.map(c=>row(`${name(c.robot)}’s copy`,{ok:'ok',old:'mid',failed:'no'}[c.state],{ok:'✓ up to date',old:'! out of date',failed:'✕ failed'}[c.state],c.why))]});
+  const m=s.metrics;put('nums',m,()=>[...(m.found==null?[]:[[m.found,'obstacles found by the team']]),[m.covered_pct+'%','of the area covered'],[m.repeated_pct+'%','surveyed twice'],[m.false_credit_m2+' m²','wrongly reported covered'],[m.peak_false_credit_m2+' m²','highest it got'],[m.llm_calls,'LLM calls'],[m.s_per_call==null?'–':m.s_per_call+' s','per LLM call'],[m.refused,'refused decisions'],[m.contacts,'collisions']].map(([a,b])=>{const d=el('div');d.append(el('b','',a),el('span','',b));return d}));
   $('checkCard').hidden=!s.checks.length;
   put('checks',s.checks,()=>s.checks.map(c=>{const d=el('div','row');d.append(el('span','',c.check),el('span',c.ok?'ok':c.ok===false?'no':'mid',c.ok?'✓ yes':c.ok===false?'✕ not yet':'–'));if(c.detail)d.append(el('small','',nice(c.detail)));return d}));
   put('ledger',s.ledger,()=>s.ledger.length?s.ledger.map(c=>{const d=el('div','row');d.append(el('span','',nice(c.claim)),el('span',c.verdict==='confirmed'?'ok':c.verdict==='contradicted'?'no':c.verdict==='open'?'dim':'mid',{confirmed:'✓ confirmed',contradicted:'✕ contradicted',indeterminate:'? unproven',open:'in progress'}[c.verdict]),el('small','',c.why));return d}):[el('p','dim','No reports yet.')]);
@@ -161,7 +178,7 @@ function show(s){S=s;
 const send=o=>ws&&ws.readyState===1&&ws.send(JSON.stringify(o));
 // Start stays grey from the click until the run finishes or is ended.
 let asked=0;
-const lock=s=>{if(s.running)asked=0;const go=s.running||Date.now()<asked;$('start').disabled=go||!!s.loading;$('start').textContent=s.loading?'Loading model…':go?'Running…':'Start';$('scenario').disabled=go;$('end').disabled=!s.running;
+const lock=s=>{if(s.running)asked=0;const go=s.running||Date.now()<asked;$('start').disabled=go||!!s.loading;$('start').textContent=s.loading?'Loading model…':go?'Running…':'Start';$('scenario').disabled=$('terrain').disabled=go;if(s.running){preview=false;if(s.map)$('terrain').value=s.map.id}$('end').disabled=!s.running;
   for(const e of document.querySelectorAll('#pause,#estop,#order input,#order select,#order button,#faults button'))e.disabled=!s.running};
 const clear=()=>{events=[];trails={};for(const k in last)delete last[k];$('feed').replaceChildren()};
 if(R){ // a recorded run: R = {runs: {name: {title, frames, events}}}
@@ -170,19 +187,23 @@ if(R){ // a recorded run: R = {runs: {name: {title, frames, events}}}
   const F=()=>run.frames,load=k=>{run=R.runs[k];$('scrub').max=F().length-1;seek(0);on=true;$('pause').textContent='Pause'};
   const seek=j=>{clear();ei=0;for(let q=Math.max(0,j-60);q<j;q++)for(const r of F()[q].robots)(trails[r.id]??=[]).push([r.x,r.y]);i=j;step(true)};
   const step=q=>{const s=F()[i];while(ei<run.events.length&&run.events[ei].t<=s.t)add(run.events[ei++],q);if(q)$('feed').scrollTop=1e9;show({...s,title:run.title,requests:[]});$('scrub').value=i};
-  for(const k in R.runs)$('scenario').append(new Option(R.runs[k].title,k));
+  const mapOf=k=>R.runs[k].map||'field',titles={field:'Open field',mountains:'U-shaped mountains'};
+  for(const m of new Set(Object.keys(R.runs).map(mapOf)))$('terrain').append(new Option('Map: '+(titles[m]||m),m));
+  const list=()=>$('scenario').replaceChildren(...Object.keys(R.runs).filter(k=>mapOf(k)===$('terrain').value).map(k=>new Option(R.runs[k].title,k)));
+  $('terrain').onchange=()=>{list();load($('scenario').value)};
   $('scenario').onchange=e=>load(e.target.value);$('scrub').oninput=e=>seek(+e.target.value);
   $('pause').onclick=()=>{if(i>=F().length-1)seek(0);on=!on;$('pause').textContent=on?'Pause':'Play'};
   setInterval(()=>{if(!on)return;t+=.1*$('speed').value;while(t>=1&&i<F().length-1){t--;i++;step()}if(i>=F().length-1){on=false;$('pause').textContent='Play again'}},100);
-  load(Object.keys(R.runs)[0]);
+  list();load($('scenario').value);
 }else{
   const FA={trap_light:'Trap, light branch',trap_heavy:'Trap, heavy panel',trap_still_caught:'Trap, stays caught',freeze:'Freeze camera',freeze_escort:'Freeze camera, needs escort',power_off:'Cut power',repair:'Repair'};
   for(const k in FA){const b=el('button','',FA[k]);b.onclick=()=>send({do:'fault',fault:k,robot:$('who').value});$('faults').append(b)}
-  $('start').onclick=()=>{asked=Date.now()+8000;$('start').disabled=true;$('start').textContent='Running…';send({do:'start',scenario:$('scenario').value})};$('end').onclick=()=>{$('end').disabled=true;send({do:'end'})};$('pause').onclick=()=>send({do:'pause'});$('estop').onclick=()=>send({do:'estop'});
+  $('start').onclick=()=>{asked=Date.now()+8000;$('start').disabled=true;$('start').textContent='Running…';send({do:'start',scenario:$('scenario').value,map:$('terrain').value})};$('end').onclick=()=>{$('end').disabled=true;send({do:'end'})};$('pause').onclick=()=>send({do:'pause'});$('estop').onclick=()=>send({do:'estop'});
+  $('terrain').onchange=()=>{preview=true;S?show(S):draw()};
   $('speed').onchange=e=>send({do:'speed',x:+e.target.value});$('auto').onchange=e=>send({do:'auto',on:e.target.checked});
   $('order').onsubmit=e=>{e.preventDefault();if($('text').value.trim()){send({do:'order',text:$('text').value,to:$('to').value});$('text').value=''}};
   const connect=()=>{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws');clear();
-    ws.onmessage=m=>{const o=JSON.parse(m.data);if(o.scenarios){const v=$('scenario').value;$('scenario').replaceChildren(...Object.entries(o.scenarios).map(([k,t])=>new Option(t,k)));$('scenario').value=v||'survey'}else if(o.reset)clear();else if(o.event)add(o.event);else if(o.state)show(o.state)};
+    ws.onmessage=m=>{const o=JSON.parse(m.data);if(o.scenarios){const v=$('scenario').value;$('scenario').replaceChildren(...Object.entries(o.scenarios).map(([k,t])=>new Option(t,k)));$('scenario').value=v||'survey';const u=$('terrain').value;maps=o.maps;$('terrain').replaceChildren(...Object.entries(maps).map(([k,m])=>new Option('Map: '+m.title,k)));$('terrain').value=u||'field'}else if(o.reset)clear();else if(o.event)add(o.event);else if(o.state)show(o.state)};
     ws.onclose=()=>{$('note').hidden=false;$('note').className='err';$('note').textContent='Lost the connection to the simulator. Trying again.';setTimeout(connect,2000)}};
   connect();
 }

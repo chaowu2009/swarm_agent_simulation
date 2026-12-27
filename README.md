@@ -6,7 +6,18 @@ It implements the Innovation Lab agent framework from the proposal: tool layer, 
 
 ## Watch a recorded run
 
-Download `replay.html` and double-click it. It opens in your browser and plays three recorded missions with `gpt-oss:20b` making the decisions. It needs no Docker, Ollama or internet. Pick the mission at the top and drag the slider to jump to any moment.
+Download `replay.html` and double-click it. It opens in your browser and plays recorded missions with `gpt-oss:20b` making the decisions. It needs no Docker, Ollama or internet. Pick the map and the mission at the top, and drag the slider to jump to any moment.
+
+![Three robots survey the open field](docs/open-field.png)
+
+*Open field, 256 s into Task 1. Green ground is covered. UGV-A and UGV-B finish the last two sections, and UGV-C drives back to the west.*
+
+To add your own run, record it and rebuild the page:
+
+```
+docker compose run --rm trials python -m ugv_sim.run --scenario survey --map mountains --record results/mountains.json
+python -m ugv_sim.replay results/mountains.json
+```
 
 ## Start it on Windows
 
@@ -192,4 +203,3 @@ The clock stops while a robot thinks, so a slow computer does not change the res
 
 `Agent.step(observation)` returns wheel commands, arm commands and outgoing messages. A ROS 2 node can fill the same observation from real or Gazebo topics, and the agent code stays the same.
 #
-"# swarm_agent_simulation" 

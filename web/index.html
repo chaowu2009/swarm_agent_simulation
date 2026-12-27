@@ -181,16 +181,19 @@ const lock=s=>{if(s.running)asked=0;const go=s.running||Date.now()<asked;$('star
   for(const e of document.querySelectorAll('#pause,#estop,#order input,#order select,#order button,#faults button'))e.disabled=!s.running};
 const clear=()=>{events=[];trails={};for(const k in last)delete last[k];$('feed').replaceChildren()};
 if(R){ // a recorded run: R = {runs: {name: {title, frames, events}}}
-  for(const i of['estop','order','faultCard','start','end','terrain'])$(i).hidden=true;$('scrub').hidden=false;
+  for(const i of['estop','order','faultCard','start','end'])$(i).hidden=true;$('scrub').hidden=false;
   let run,i=0,on=true,t=0,ei=0;
   const F=()=>run.frames,load=k=>{run=R.runs[k];$('scrub').max=F().length-1;seek(0);on=true;$('pause').textContent='Pause'};
   const seek=j=>{clear();ei=0;for(let q=Math.max(0,j-60);q<j;q++)for(const r of F()[q].robots)(trails[r.id]??=[]).push([r.x,r.y]);i=j;step(true)};
   const step=q=>{const s=F()[i];while(ei<run.events.length&&run.events[ei].t<=s.t)add(run.events[ei++],q);if(q)$('feed').scrollTop=1e9;show({...s,title:run.title,requests:[]});$('scrub').value=i};
-  for(const k in R.runs)$('scenario').append(new Option(R.runs[k].title,k));
+  const mapOf=k=>R.runs[k].map||'field',titles={field:'Open field',mountains:'U-shaped mountains'};
+  for(const m of new Set(Object.keys(R.runs).map(mapOf)))$('terrain').append(new Option('Map: '+(titles[m]||m),m));
+  const list=()=>$('scenario').replaceChildren(...Object.keys(R.runs).filter(k=>mapOf(k)===$('terrain').value).map(k=>new Option(R.runs[k].title,k)));
+  $('terrain').onchange=()=>{list();load($('scenario').value)};
   $('scenario').onchange=e=>load(e.target.value);$('scrub').oninput=e=>seek(+e.target.value);
   $('pause').onclick=()=>{if(i>=F().length-1)seek(0);on=!on;$('pause').textContent=on?'Pause':'Play'};
   setInterval(()=>{if(!on)return;t+=.1*$('speed').value;while(t>=1&&i<F().length-1){t--;i++;step()}if(i>=F().length-1){on=false;$('pause').textContent='Play again'}},100);
-  load(Object.keys(R.runs)[0]);
+  list();load($('scenario').value);
 }else{
   const FA={trap_light:'Trap, light branch',trap_heavy:'Trap, heavy panel',trap_still_caught:'Trap, stays caught',freeze:'Freeze camera',freeze_escort:'Freeze camera, needs escort',power_off:'Cut power',repair:'Repair'};
   for(const k in FA){const b=el('button','',FA[k]);b.onclick=()=>send({do:'fault',fault:k,robot:$('who').value});$('faults').append(b)}
