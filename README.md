@@ -8,9 +8,17 @@ It implements the Innovation Lab agent framework from the proposal: tool layer, 
 
 Download `replay.html` and double-click it. It opens in your browser and plays recorded missions with `gpt-oss:20b` making the decisions. It needs no Docker, Ollama or internet. Pick the map and the mission at the top, and drag the slider to jump to any moment.
 
+**Open field**
+
 ![Three robots survey the open field](docs/open-field.png)
 
-*Open field, 256 s into Task 1. Green ground is covered. UGV-A and UGV-B finish the last two sections, and UGV-C drives back to the west.*
+**U-shaped mountains**
+
+![Three robots survey the field with mountains, one of them inside the U](docs/mountains.png)
+
+*Both pictures come from the replay, 215 s into a survey. Green ground is covered. On the second map UGV-A has driven around the mountains and entered the U from the north.*
+
+Both surveys found all 9 obstacles, covered 99.8% of the area and had no collisions. These are single runs, not a measured success rate.
 
 To add your own run, record it and rebuild the page:
 
